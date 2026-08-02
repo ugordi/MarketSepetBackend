@@ -1,0 +1,44 @@
+market-pos-backend/
+│
+├── src/
+│   ├── server.js
+│   ├── app.js
+│   ├── config.js
+│   │
+│   ├── db/
+│   │   ├── connection.js
+│   │   └── migrations/
+│   │
+│   ├── middleware/
+│   │   ├── auth.js
+│   │   └── errorHandler.js
+│   │
+│   ├── modules/
+│   │   ├── auth/
+│   │   │   ├── auth.routes.js
+│   │   │   ├── auth.controller.js
+│   │   │   └── auth.service.js
+│   │   │
+│   │   ├── users/
+│   │   │   ├── user.routes.js
+│   │   │   └── user.service.js
+│   │   │
+│   │   ├── devices/
+│   │   │   ├── device.routes.js
+│   │   │   └── device.service.js
+│   │   │
+│   │   └── sync/
+│   │       ├── sync.routes.js
+│   │       └── sync.service.js
+│   │
+│   └── utils/
+│       ├── jwt.js
+│       └── password.js
+│
+├── scripts/
+│   └── create-user.js
+│
+├── .env
+├── .env.example
+├── .gitignore
+├── package.json

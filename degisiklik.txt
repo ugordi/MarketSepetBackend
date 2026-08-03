@@ -1,0 +1,17 @@
+market-pos-backend/
+│
+├── src/
+│   ├── db/
+│   │   └── migrations/
+│   │       ├── 001_initial_schema.sql
+│   │       └── 002_multi_market.sql       YENİ
+│   │
+│   └── modules/
+│       └── sync/
+│           └── sync.service.js            GÜNCELLENECEK
+│
+├── scripts/
+│   ├── create-market.js                   YENİ
+│   └── create-user.js                     GÜNCELLENECEK
+│
+└── package.json                           GÜNCELLENECEK

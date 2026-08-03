@@ -9,8 +9,8 @@ function validatePlainPassword(password) {
     throw new TypeError("Şifre metin formatında olmalıdır.");
   }
 
-  if (password.length < 8) {
-    throw new Error("Şifre en az 8 karakter olmalıdır.");
+  if (password.length < 2) {
+    throw new Error("Şifre en az 3 karakter olmalıdır.");
   }
 
   if (password.length > 128) {

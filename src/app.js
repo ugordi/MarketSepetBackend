@@ -3,34 +3,51 @@ const cors = require("cors");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 
-const authRoutes = require("./modules/auth/auth.routes");
-const userRoutes = require("./modules/users/user.routes");
-const deviceRoutes = require("./modules/devices/device.routes");
-const syncRoutes = require("./modules/sync/sync.routes");
+const authRoutes =
+  require("./modules/auth/auth.routes");
+
+const userRoutes =
+  require("./modules/users/user.routes");
+
+const deviceRoutes =
+  require("./modules/devices/device.routes");
+
+const productRoutes =
+  require("./modules/products/product.routes");
+
+const syncRoutes =
+  require("./modules/sync/sync.routes");
 
 const {
   errorHandler,
 } = require("./middleware/errorHandler");
 
+
 const app = express();
 
+
 /*
- * Express'in teknolojisini header içinde göstermesini kapatır.
+ * Express teknolojisini header içinde göstermez.
  */
-app.disable("x-powered-by");
+app.disable(
+  "x-powered-by"
+);
 
 
 /*
- * Temel güvenlik header'larını ekler.
+ * Temel güvenlik header'ları.
  */
-app.use(helmet());
+app.use(
+  helmet()
+);
 
 
 /*
- * Windows masaüstü uygulaması API'ye erişebilsin.
+ * Masaüstü uygulaması doğrudan HTTP isteği attığı için
+ * CORS zorunlu değildir.
  *
- * Şimdilik development aşamasında açık bırakıyoruz.
- * Canlıya geçerken gerekirse sınırlandırırız.
+ * Ancak ileride web paneli eklenirse sorun çıkmaması için
+ * şimdilik açık bırakılır.
  */
 app.use(
   cors({
@@ -41,10 +58,7 @@ app.use(
 
 
 /*
- * JSON body okumayı açar.
- *
- * İstek gövdesi en fazla 2 MB olabilir.
- * Senkronizasyon payload'ları için yeterli.
+ * JSON istek gövdelerini okur.
  */
 app.use(
   express.json({
@@ -54,7 +68,7 @@ app.use(
 
 
 /*
- * Form formatındaki istekleri de okuyabilir.
+ * Form formatındaki istek gövdelerini okur.
  */
 app.use(
   express.urlencoded({
@@ -67,78 +81,137 @@ app.use(
 /*
  * Genel rate limit.
  *
- * Aynı IP adresi 15 dakika içinde en fazla 5000 istek atabilir.
+ * Aynı IP adresi 15 dakika içinde
+ * en fazla 5000 istek gönderebilir.
  */
-const generalRateLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 5000,
-  standardHeaders: true,
-  legacyHeaders: false,
+const generalRateLimiter =
+  rateLimit({
+    windowMs:
+      15 * 60 * 1000,
 
-  message: {
-    success: false,
-    message:
-      "Çok fazla istek gönderildi. Bir süre sonra tekrar deneyin.",
-    code: "TOO_MANY_REQUESTS",
-  },
-});
+    limit:
+      5000,
 
-app.use(generalRateLimiter);
+    standardHeaders:
+      true,
+
+    legacyHeaders:
+      false,
+
+    message: {
+      success: false,
+      message:
+        "Çok fazla istek gönderildi. " +
+        "Bir süre sonra tekrar deneyin.",
+      code:
+        "TOO_MANY_REQUESTS",
+    },
+  });
+
+
+app.use(
+  generalRateLimiter
+);
 
 
 /*
  * Basit ana endpoint.
  */
-app.get("/", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Market POS API çalışıyor.",
-    version: "1.0.0",
-  });
-});
+app.get(
+  "/",
+  (req, res) => {
+    res.status(200).json({
+      success: true,
+      message:
+        "uGoPOS API çalışıyor.",
+      version:
+        "1.0.0",
+    });
+  }
+);
 
 
 /*
- * API sağlık kontrolü.
+ * Sağlık kontrolü.
  *
- * Veritabanına bağlanmadan yalnızca Express'in çalıştığını gösterir.
+ * Yalnızca Express uygulamasının çalıştığını gösterir.
  */
-app.get("/api/health", (req, res) => {
-  res.status(200).json({
-    success: true,
-    status: "online",
-    uptimeSeconds: Math.floor(process.uptime()),
-    timestamp: new Date().toISOString(),
-  });
-});
+app.get(
+  "/api/health",
+  (req, res) => {
+    res.status(200).json({
+      success: true,
+      status:
+        "online",
+
+      uptimeSeconds:
+        Math.floor(
+          process.uptime()
+        ),
+
+      timestamp:
+        new Date()
+          .toISOString(),
+    });
+  }
+);
 
 
 /*
- * Modül route'ları.
+ * API modülleri.
  */
-app.use("/api/auth", authRoutes);
-app.use("/api/users", userRoutes);
-app.use("/api/devices", deviceRoutes);
-app.use("/api/sync", syncRoutes);
+app.use(
+  "/api/auth",
+  authRoutes
+);
+
+app.use(
+  "/api/users",
+  userRoutes
+);
+
+app.use(
+  "/api/devices",
+  deviceRoutes
+);
+
+app.use(
+  "/api/products",
+  productRoutes
+);
+
+app.use(
+  "/api/sync",
+  syncRoutes
+);
 
 
 /*
- * Tanımlanmamış endpoint'ler için 404 cevabı.
+ * Tanımlanmamış endpoint'ler.
  */
-app.use((req, res) => {
-  res.status(404).json({
-    success: false,
-    message: "İstenen endpoint bulunamadı.",
-    code: "ENDPOINT_NOT_FOUND",
-    path: req.originalUrl,
-  });
-});
+app.use(
+  (req, res) => {
+    res.status(404).json({
+      success: false,
+      message:
+        "İstenen endpoint bulunamadı.",
+
+      code:
+        "ENDPOINT_NOT_FOUND",
+
+      path:
+        req.originalUrl,
+    });
+  }
+);
 
 
 /*
  * Merkezi hata yönetimi her zaman en sonda olmalı.
  */
-app.use(errorHandler);
+app.use(
+  errorHandler
+);
 
 
 module.exports = app;

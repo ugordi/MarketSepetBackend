@@ -23,11 +23,20 @@ const {
 );
 
 
+const ALLOWED_ROLES = [
+  "OWNER",
+  "ADMIN",
+  "CASHIER",
+];
+
+
 /**
- * Kullanıcı adını standart formata çevirir.
+ * Kullanıcı adını standart forma çevirir.
  */
-function normalizeUsername(username) {
-  return username
+function normalizeUsername(value) {
+  return String(
+    value || ""
+  )
     .trim()
     .toLowerCase();
 }
@@ -37,12 +46,6 @@ function normalizeUsername(username) {
  * Kullanıcı adını doğrular.
  */
 function validateUsername(username) {
-  if (!username) {
-    throw new Error(
-      "Kullanıcı adı boş olamaz."
-    );
-  }
-
   if (username.length < 3) {
     throw new Error(
       "Kullanıcı adı en az 3 karakter olmalıdır."
@@ -55,11 +58,8 @@ function validateUsername(username) {
     );
   }
 
-  const usernamePattern =
-    /^[a-z0-9._-]+$/;
-
   if (
-    !usernamePattern.test(
+    !/^[a-z0-9._-]+$/.test(
       username
     )
   ) {
@@ -72,31 +72,47 @@ function validateUsername(username) {
 
 
 /**
- * Rolü kontrol eder.
+ * Rolü doğrular.
  */
-function normalizeRole(role) {
-  const normalizedRole =
-    role.trim().toUpperCase()
-    || "OWNER";
+function normalizeRole(value) {
+  const role = String(
+    value || "OWNER"
+  )
+    .trim()
+    .toUpperCase();
 
-  const allowedRoles = [
-    "OWNER",
-    "ADMIN",
-    "CASHIER",
-  ];
-
-  if (
-    !allowedRoles.includes(
-      normalizedRole
-    )
-  ) {
+  if (!ALLOWED_ROLES.includes(role)) {
     throw new Error(
       "Geçersiz rol. Kullanılabilir roller: " +
-      allowedRoles.join(", ")
+      ALLOWED_ROLES.join(", ")
     );
   }
 
-  return normalizedRole;
+  return role;
+}
+
+
+/**
+ * Şifreyi doğrular.
+ */
+function validatePassword(password) {
+  if (typeof password !== "string") {
+    throw new Error(
+      "Şifre geçersiz."
+    );
+  }
+
+  if (password.length < 3) {
+    throw new Error(
+      "Şifre en az 6 karakter olmalıdır."
+    );
+  }
+
+  if (password.length > 128) {
+    throw new Error(
+      "Şifre en fazla 128 karakter olabilir."
+    );
+  }
 }
 
 
@@ -109,8 +125,7 @@ async function getActiveMarkets() {
       SELECT
         id,
         name,
-        code,
-        is_active
+        code
       FROM markets
       WHERE is_active = TRUE
       ORDER BY name ASC
@@ -122,53 +137,9 @@ async function getActiveMarkets() {
 
 
 /**
- * Market seçimini kontrol eder.
+ * Marketleri terminalde gösterir.
  */
-function parseMarketSelection(
-  selection,
-  marketCount
-) {
-  const normalizedSelection =
-    selection.trim();
-
-  if (!normalizedSelection) {
-    throw new Error(
-      "Market seçimi boş olamaz."
-    );
-  }
-
-  const selectedIndex =
-    Number(normalizedSelection);
-
-  if (
-    !Number.isInteger(
-      selectedIndex
-    )
-  ) {
-    throw new Error(
-      "Market seçimi sayı olmalıdır."
-    );
-  }
-
-  if (
-    selectedIndex < 1
-    || selectedIndex > marketCount
-  ) {
-    throw new Error(
-      "Geçersiz market seçimi."
-    );
-  }
-
-  return selectedIndex - 1;
-}
-
-
-/**
- * Marketleri terminalde listeler.
- */
-function printMarketList(
-  markets
-) {
+function printMarkets(markets) {
   console.log(
     "\nAktif marketler:\n"
   );
@@ -186,10 +157,148 @@ function printMarketList(
 
 
 /**
+ * Market seçimini doğrular.
+ */
+function getSelectedMarket(
+  markets,
+  selection
+) {
+  const selectedNumber = Number(
+    String(selection || "").trim()
+  );
+
+  if (
+    !Number.isInteger(selectedNumber)
+    || selectedNumber < 1
+    || selectedNumber > markets.length
+  ) {
+    throw new Error(
+      "Geçerli bir market seçmelisiniz."
+    );
+  }
+
+  return markets[
+    selectedNumber - 1
+  ];
+}
+
+
+/**
+ * Kullanıcı adının daha önce kullanılıp
+ * kullanılmadığını kontrol eder.
+ */
+async function ensureUsernameAvailable(
+  username
+) {
+  const result = await query(
+    `
+      SELECT id
+      FROM users
+      WHERE LOWER(username) = LOWER($1)
+      LIMIT 1
+    `,
+    [
+      username,
+    ]
+  );
+
+  if (result.rowCount > 0) {
+    throw new Error(
+      `"${username}" kullanıcı adı zaten kayıtlı.`
+    );
+  }
+}
+
+
+/**
+ * Seçilen marketin hâlâ aktif olduğunu kontrol eder.
+ */
+async function ensureMarketIsActive(
+  marketId
+) {
+  const result = await query(
+    `
+      SELECT
+        id,
+        name,
+        code
+      FROM markets
+      WHERE
+        id = $1
+        AND is_active = TRUE
+      LIMIT 1
+    `,
+    [
+      marketId,
+    ]
+  );
+
+  const market = result.rows[0];
+
+  if (!market) {
+    throw new Error(
+      "Seçilen market bulunamadı veya pasif durumda."
+    );
+  }
+
+  return market;
+}
+
+
+/**
  * Kullanıcı oluşturur.
  */
+async function insertUser({
+  marketId,
+  username,
+  passwordHash,
+  role,
+}) {
+  const result = await query(
+    `
+      INSERT INTO users (
+        market_id,
+        username,
+        password_hash,
+        role,
+        is_active,
+        created_at,
+        updated_at
+      )
+      VALUES (
+        $1,
+        $2,
+        $3,
+        $4,
+        TRUE,
+        NOW(),
+        NOW()
+      )
+      RETURNING
+        id,
+        market_id,
+        username,
+        role,
+        is_active,
+        created_at
+    `,
+    [
+      marketId,
+      username,
+      passwordHash,
+      role,
+    ]
+  );
+
+  return result.rows[0];
+}
+
+
+/**
+ * Terminal üzerinden kullanıcı oluşturma akışı.
+ */
 async function createUser() {
-  const readlineInterface =
+  const terminal =
     readline.createInterface({
       input: stdin,
       output: stdout,
@@ -197,12 +306,8 @@ async function createUser() {
 
   try {
     console.log(
-      "\nMarket POS kullanıcı oluşturma\n"
+      "\nuGoPOS kullanıcı oluşturma\n"
     );
-
-    // =====================================================
-    // MARKET SEÇİMİ
-    // =====================================================
 
     const markets =
       await getActiveMarkets();
@@ -210,36 +315,27 @@ async function createUser() {
     if (markets.length === 0) {
       throw new Error(
         "Aktif market bulunamadı. " +
-        "Önce npm run create-market komutuyla market oluşturun."
+        "Önce npm run create-market komutunu çalıştırın."
       );
     }
 
-    printMarketList(
+    printMarkets(
       markets
     );
 
-    const marketSelectionInput =
-      await readlineInterface.question(
+    const marketSelection =
+      await terminal.question(
         "Market seçimi: "
       );
 
-    const selectedMarketIndex =
-      parseMarketSelection(
-        marketSelectionInput,
-        markets.length
+    const selectedMarket =
+      getSelectedMarket(
+        markets,
+        marketSelection
       );
 
-    const selectedMarket =
-      markets[
-        selectedMarketIndex
-      ];
-
-    // =====================================================
-    // KULLANICI BİLGİLERİ
-    // =====================================================
-
     const usernameInput =
-      await readlineInterface.question(
+      await terminal.question(
         "Kullanıcı adı: "
       );
 
@@ -253,7 +349,7 @@ async function createUser() {
     );
 
     const roleInput =
-      await readlineInterface.question(
+      await terminal.question(
         "Rol [OWNER/ADMIN/CASHIER] " +
         "(varsayılan OWNER): "
       );
@@ -264,123 +360,83 @@ async function createUser() {
       );
 
     const password =
-      await readlineInterface.question(
+      await terminal.question(
         "Şifre: "
       );
 
     const passwordRepeat =
-      await readlineInterface.question(
+      await terminal.question(
         "Şifre tekrar: "
       );
 
-    if (
-      password !== passwordRepeat
-    ) {
+    validatePassword(
+      password
+    );
+
+    if (password !== passwordRepeat) {
       throw new Error(
         "Girilen şifreler eşleşmiyor."
       );
     }
 
-    // =====================================================
-    // KULLANICI ADI KONTROLÜ
-    // Kullanıcı adı sistem genelinde benzersizdir.
-    // =====================================================
+    await ensureUsernameAvailable(
+      username
+    );
 
-    const existingUserResult =
-      await query(
-        `
-          SELECT
-            id
-          FROM users
-          WHERE LOWER(username) = LOWER($1)
-          LIMIT 1
-        `,
-        [
-          username,
-        ]
+    const activeMarket =
+      await ensureMarketIsActive(
+        selectedMarket.id
       );
-
-    if (
-      existingUserResult.rowCount > 0
-    ) {
-      throw new Error(
-        `"${username}" kullanıcı adı zaten kayıtlı.`
-      );
-    }
-
-    // =====================================================
-    // KULLANICI OLUŞTURMA
-    // =====================================================
 
     const passwordHash =
       await hashPassword(
         password
       );
 
-    const result =
-      await query(
-        `
-          INSERT INTO users (
-            market_id,
-            username,
-            password_hash,
-            role,
-            is_active,
-            created_at,
-            updated_at
-          )
-          VALUES (
-            $1,
-            $2,
-            $3,
-            $4,
-            TRUE,
-            NOW(),
-            NOW()
-          )
-          RETURNING
-            id,
-            market_id,
-            username,
-            role,
-            is_active,
-            created_at
-        `,
-        [
-          selectedMarket.id,
-          username,
-          passwordHash,
-          role,
-        ]
-      );
-
     const createdUser =
-      result.rows[0];
+      await insertUser({
+        marketId:
+          activeMarket.id,
+
+        username,
+
+        passwordHash,
+
+        role,
+      });
 
     console.log(
-      "\n✅ Kullanıcı başarıyla oluşturuldu:"
+      "\n✅ Kullanıcı başarıyla oluşturuldu.\n"
     );
 
     console.log({
-      id: createdUser.id,
+      id:
+        createdUser.id,
+
       marketId:
         createdUser.market_id,
+
       marketName:
-        selectedMarket.name,
+        activeMarket.name,
+
       marketCode:
-        selectedMarket.code,
+        activeMarket.code,
+
       username:
         createdUser.username,
+
       role:
         createdUser.role,
+
       isActive:
         createdUser.is_active,
+
       createdAt:
         createdUser.created_at,
     });
 
   } finally {
-    readlineInterface.close();
+    terminal.close();
   }
 }
 
@@ -404,10 +460,10 @@ async function main() {
     try {
       await closeDatabaseConnection();
 
-    } catch (closeError) {
+    } catch (error) {
       console.error(
         "PostgreSQL bağlantısı kapatılamadı:",
-        closeError.message
+        error.message
       );
 
       process.exitCode = 1;

@@ -35,12 +35,13 @@ function isValidUuid(value) {
 
 
 /**
- * Tek bir senkronizasyon olayını kontrol eder.
+ * Senkronizasyon olayını kontrol eder.
  */
 function validateSyncEvent(event) {
   if (
     !event
     || typeof event !== "object"
+    || Array.isArray(event)
   ) {
     throw new AppError(
       "Senkronizasyon olayı geçersiz.",
@@ -57,10 +58,13 @@ function validateSyncEvent(event) {
     );
   }
 
-  if (
-    typeof event.eventType !== "string"
-    || !event.eventType.trim()
-  ) {
+  const eventType = String(
+    event.eventType || ""
+  )
+    .trim()
+    .toUpperCase();
+
+  if (!eventType) {
     throw new AppError(
       "eventType zorunludur.",
       400,
@@ -68,18 +72,13 @@ function validateSyncEvent(event) {
     );
   }
 
-  const normalizedEventType =
-    event.eventType
-      .trim()
-      .toUpperCase();
-
   if (
     !ALLOWED_EVENT_TYPES.includes(
-      normalizedEventType
+      eventType
     )
   ) {
     throw new AppError(
-      `Desteklenmeyen eventType: ${normalizedEventType}`,
+      `Desteklenmeyen eventType: ${eventType}`,
       400,
       "UNSUPPORTED_EVENT_TYPE",
       {
@@ -105,8 +104,7 @@ function validateSyncEvent(event) {
     eventId:
       event.eventId.trim(),
 
-    eventType:
-      normalizedEventType,
+    eventType,
 
     payload:
       event.payload,
@@ -115,14 +113,330 @@ function validateSyncEvent(event) {
 
 
 /**
- * Lokal uygulamadan gelen olayları
- * sync_events tablosuna kaydeder.
+ * Ürün oluşturma ve güncelleme payloadını kontrol eder.
  *
- * Market bilgisi desktop uygulamadan alınmaz.
- * Kullanıcının users.market_id alanından bulunur.
+ * Desktop payload alanları camelCase veya snake_case
+ * gönderirse ikisini de destekler.
+ */
+function normalizeProductPayload(payload) {
+  const id = String(
+    payload.id
+    || payload.productId
+    || payload.product_id
+    || ""
+  ).trim();
+
+  const barcode = String(
+    payload.barcode || ""
+  ).trim();
+
+  const name = String(
+    payload.name
+    || payload.productName
+    || payload.product_name
+    || ""
+  ).trim();
+
+  const salePriceKurus = Number(
+    payload.salePriceKurus
+    ?? payload.sale_price_kurus
+  );
+
+  const purchasePriceKurus = Number(
+    payload.purchasePriceKurus
+    ?? payload.purchase_price_kurus
+    ?? 0
+  );
+
+  const unit = String(
+    payload.unit || "ADET"
+  )
+    .trim()
+    .toUpperCase();
+
+  const isActive =
+    payload.isActive
+    ?? payload.is_active
+    ?? true;
+
+  if (!isValidUuid(id)) {
+    throw new AppError(
+      "Ürün kimliği geçersiz.",
+      400,
+      "INVALID_PRODUCT_ID"
+    );
+  }
+
+  if (!barcode) {
+    throw new AppError(
+      "Ürün barkodu zorunludur.",
+      400,
+      "PRODUCT_BARCODE_REQUIRED"
+    );
+  }
+
+  if (barcode.length > 100) {
+    throw new AppError(
+      "Ürün barkodu en fazla 100 karakter olabilir.",
+      400,
+      "PRODUCT_BARCODE_TOO_LONG"
+    );
+  }
+
+  if (!name) {
+    throw new AppError(
+      "Ürün adı zorunludur.",
+      400,
+      "PRODUCT_NAME_REQUIRED"
+    );
+  }
+
+  if (name.length > 255) {
+    throw new AppError(
+      "Ürün adı en fazla 255 karakter olabilir.",
+      400,
+      "PRODUCT_NAME_TOO_LONG"
+    );
+  }
+
+  if (
+    !Number.isInteger(salePriceKurus)
+    || salePriceKurus < 0
+  ) {
+    throw new AppError(
+      "Satış fiyatı geçersiz.",
+      400,
+      "INVALID_SALE_PRICE"
+    );
+  }
+
+  if (
+    !Number.isInteger(purchasePriceKurus)
+    || purchasePriceKurus < 0
+  ) {
+    throw new AppError(
+      "Alış fiyatı geçersiz.",
+      400,
+      "INVALID_PURCHASE_PRICE"
+    );
+  }
+
+  return {
+    id,
+    barcode,
+    name,
+    salePriceKurus,
+    purchasePriceKurus,
+    unit: unit || "ADET",
+    isActive: Boolean(isActive),
+  };
+}
+
+
+/**
+ * Ürün silme payloadını kontrol eder.
+ */
+function normalizeProductDeletePayload(
+  payload
+) {
+  const id = String(
+    payload.id
+    || payload.productId
+    || payload.product_id
+    || ""
+  ).trim();
+
+  const barcode = String(
+    payload.barcode || ""
+  ).trim();
+
+  if (
+    !isValidUuid(id)
+    && !barcode
+  ) {
+    throw new AppError(
+      "Silinecek ürünün id veya barkod bilgisi gönderilmelidir.",
+      400,
+      "PRODUCT_ID_OR_BARCODE_REQUIRED"
+    );
+  }
+
+  return {
+    id:
+      isValidUuid(id)
+        ? id
+        : null,
+
+    barcode:
+      barcode || null,
+  };
+}
+
+
+/**
+ * Ürün oluşturma veya güncelleme eventini işler.
  *
- * Aynı eventId ikinci kez gönderilirse
- * yeniden eklenmez.
+ * Aynı barkod farklı marketlerde ayrı ürün olabilir.
+ */
+async function saveProduct(
+  client,
+  marketId,
+  payload
+) {
+  const product =
+    normalizeProductPayload(
+      payload
+    );
+
+  await client.query(
+    `
+      INSERT INTO products (
+        id,
+        market_id,
+        barcode,
+        name,
+        sale_price_kurus,
+        purchase_price_kurus,
+        unit,
+        is_active,
+        created_at,
+        updated_at
+      )
+      VALUES (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        NOW(),
+        NOW()
+      )
+      ON CONFLICT (
+        market_id,
+        barcode
+      )
+      DO UPDATE SET
+        name =
+          EXCLUDED.name,
+
+        sale_price_kurus =
+          EXCLUDED.sale_price_kurus,
+
+        purchase_price_kurus =
+          EXCLUDED.purchase_price_kurus,
+
+        unit =
+          EXCLUDED.unit,
+
+        is_active =
+          EXCLUDED.is_active,
+
+        updated_at =
+          NOW()
+    `,
+    [
+      product.id,
+      marketId,
+      product.barcode,
+      product.name,
+      product.salePriceKurus,
+      product.purchasePriceKurus,
+      product.unit,
+      product.isActive,
+    ]
+  );
+}
+
+
+/**
+ * Ürünü yalnızca ilgili markette pasif yapar.
+ */
+async function deleteProduct(
+  client,
+  marketId,
+  payload
+) {
+  const product =
+    normalizeProductDeletePayload(
+      payload
+    );
+
+  const result =
+    await client.query(
+      `
+        UPDATE products
+        SET
+          is_active = FALSE,
+          updated_at = NOW()
+        WHERE
+          market_id = $1
+          AND (
+            ($2::UUID IS NOT NULL AND id = $2)
+            OR
+            ($3::VARCHAR IS NOT NULL AND barcode = $3)
+          )
+      `,
+      [
+        marketId,
+        product.id,
+        product.barcode,
+      ]
+    );
+
+  if (result.rowCount === 0) {
+    throw new AppError(
+      "Silinecek ürün bu markette bulunamadı.",
+      404,
+      "PRODUCT_NOT_FOUND"
+    );
+  }
+}
+
+
+/**
+ * Event tipine göre ilgili tabloyu günceller.
+ */
+async function processEvent(
+  client,
+  marketId,
+  event
+) {
+  if (
+    event.eventType === "PRODUCT_CREATED"
+    || event.eventType === "PRODUCT_UPDATED"
+  ) {
+    await saveProduct(
+      client,
+      marketId,
+      event.payload
+    );
+
+    return;
+  }
+
+  if (
+    event.eventType === "PRODUCT_DELETED"
+  ) {
+    await deleteProduct(
+      client,
+      marketId,
+      event.payload
+    );
+  }
+
+  /*
+   * SALE_CREATED, SALE_CANCELLED ve
+   * STOCK_MOVEMENT_CREATED şimdilik yalnızca
+   * sync_events tablosunda saklanır.
+   */
+}
+
+
+/**
+ * Lokal uygulamadan gelen olayları senkronize eder.
  */
 async function pushEvents({
   userId,
@@ -169,8 +483,7 @@ async function pushEvents({
   return withTransaction(
     async (client) => {
       /*
-       * Kullanıcı, market ve cihaz bilgisi
-       * tek sorguda kontrol edilir.
+       * Kullanıcı, market ve cihaz kontrolü.
        */
       const identityResult =
         await client.query(
@@ -184,7 +497,6 @@ async function pushEvents({
               u.active_device_id,
               u.market_id,
 
-              m.id AS market_id,
               m.name AS market_name,
               m.code AS market_code,
               m.is_active AS market_is_active
@@ -258,6 +570,9 @@ async function pushEvents({
         const event
         of validatedEvents
       ) {
+        /*
+         * Önce event kaydı eklenir.
+         */
         const insertResult =
           await client.query(
             `
@@ -286,7 +601,6 @@ async function pushEvents({
               RETURNING
                 id,
                 event_id,
-                market_id,
                 event_type,
                 status,
                 received_at
@@ -304,96 +618,116 @@ async function pushEvents({
           );
 
         /*
-         * rowCount 1 ise yeni kayıt oluşturuldu.
-         * rowCount 0 ise aynı eventId daha önce gelmiş.
+         * Duplicate event ise tekrar işlenmez.
          */
         if (
-          insertResult.rowCount === 1
+          insertResult.rowCount === 0
         ) {
-          const savedEvent =
-            insertResult.rows[0];
+          const existingResult =
+            await client.query(
+              `
+                SELECT
+                  event_id,
+                  event_type,
+                  status,
+                  received_at,
+                  processed_at
+                FROM sync_events
+                WHERE
+                  event_id = $1
+                  AND market_id = $2
+                LIMIT 1
+              `,
+              [
+                event.eventId,
+                marketId,
+              ]
+            );
+
+          const existingEvent =
+            existingResult.rows[0];
+
+          if (!existingEvent) {
+            throw new AppError(
+              "Bu eventId başka bir market kaydıyla çakışıyor.",
+              409,
+              "EVENT_MARKET_CONFLICT"
+            );
+          }
 
           results.push({
             eventId:
-              savedEvent.event_id,
+              existingEvent.event_id,
 
             eventType:
-              savedEvent.event_type,
+              existingEvent.event_type,
 
             status:
-              savedEvent.status,
+              existingEvent.status,
 
             receivedAt:
-              savedEvent.received_at,
+              existingEvent.received_at,
+
+            processedAt:
+              existingEvent.processed_at,
 
             duplicate:
-              false,
+              true,
           });
 
           continue;
         }
 
         /*
-         * Duplicate kayıt bulunurken market kontrolü de yapılır.
-         *
-         * Normalde eventId global UUID olduğu için yeterlidir;
-         * market filtresi ek güvenlik sağlar.
+         * Yeni event ilgili tabloya işlenir.
          */
-        const existingResult =
-          await client.query(
-            `
-              SELECT
-                event_id,
-                market_id,
-                event_type,
-                status,
-                received_at,
-                processed_at
-              FROM sync_events
-              WHERE
-                event_id = $1
-                AND market_id = $2
-              LIMIT 1
-            `,
-            [
-              event.eventId,
-              marketId,
-            ]
-          );
+        await processEvent(
+          client,
+          marketId,
+          event
+        );
 
-        const existingEvent =
-          existingResult.rows[0];
+        /*
+         * Event başarıyla işlendi olarak güncellenir.
+         */
+        await client.query(
+          `
+            UPDATE sync_events
+            SET
+              status = 'PROCESSED',
+              processed_at = NOW(),
+              error_message = NULL
+            WHERE
+              event_id = $1
+              AND market_id = $2
+          `,
+          [
+            event.eventId,
+            marketId,
+          ]
+        );
 
-        if (!existingEvent) {
-          /*
-           * Aynı eventId başka bir markette bulunuyorsa
-           * bu isteği kabul etmiyoruz.
-           */
-          throw new AppError(
-            "Bu eventId başka bir market kaydıyla çakışıyor.",
-            409,
-            "EVENT_MARKET_CONFLICT"
-          );
-        }
+        const savedEvent =
+          insertResult.rows[0];
 
         results.push({
           eventId:
-            existingEvent.event_id,
+            savedEvent.event_id,
 
           eventType:
-            existingEvent.event_type,
+            savedEvent.event_type,
 
           status:
-            existingEvent.status,
+            "PROCESSED",
 
           receivedAt:
-            existingEvent.received_at,
+            savedEvent.received_at,
 
           processedAt:
-            existingEvent.processed_at,
+            new Date(),
 
           duplicate:
-            true,
+            false,
         });
       }
 

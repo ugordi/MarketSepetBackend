@@ -1,6 +1,6 @@
 BEGIN;
 
--- UUID üretimi için gerekli eklenti.
+-- UUID üretimi için gerekli PostgreSQL eklentisi.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 
@@ -26,27 +26,35 @@ CREATE TABLE IF NOT EXISTS markets (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
     CONSTRAINT markets_name_not_empty
-        CHECK (LENGTH(TRIM(name)) > 0),
+        CHECK (
+            LENGTH(TRIM(name)) > 0
+        ),
 
     CONSTRAINT markets_code_not_empty
-        CHECK (LENGTH(TRIM(code)) >= 2)
+        CHECK (
+            LENGTH(TRIM(code)) >= 2
+        )
 );
 
 
 -- Market kodu büyük/küçük harf fark etmeksizin benzersizdir.
--- UGUR_MARKET ve ugur_market aynı market kabul edilir.
-CREATE UNIQUE INDEX IF NOT EXISTS markets_code_unique_lower_idx
-    ON markets (LOWER(code));
+CREATE UNIQUE INDEX IF NOT EXISTS
+    markets_code_unique_lower_idx
+ON markets (
+    LOWER(code)
+);
 
 
-CREATE INDEX IF NOT EXISTS markets_is_active_idx
-    ON markets (is_active);
+CREATE INDEX IF NOT EXISTS
+    markets_is_active_idx
+ON markets (
+    is_active
+);
 
 
 -- =========================================================
 -- VARSAYILAN MARKET
--- Mevcut kullanıcıların ve eski sync kayıtlarının kaybolmaması
--- için otomatik olarak bir başlangıç marketi oluşturulur.
+-- Eski kullanıcılar ve eski sync kayıtları için kullanılır.
 -- =========================================================
 
 INSERT INTO markets (
@@ -71,7 +79,7 @@ ALTER TABLE users
     ADD COLUMN IF NOT EXISTS market_id UUID;
 
 
--- Daha önce oluşturulmuş kullanıcıları varsayılan markete bağlar.
+-- Eski kullanıcıları varsayılan markete bağlar.
 UPDATE users
 SET market_id = (
     SELECT id
@@ -88,7 +96,9 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
-        WHERE conname = 'users_market_fk'
+        WHERE
+            conname = 'users_market_fk'
+            AND conrelid = 'users'::REGCLASS
     ) THEN
         ALTER TABLE users
             ADD CONSTRAINT users_market_fk
@@ -100,33 +110,144 @@ END;
 $$;
 
 
--- Artık her kullanıcının bir marketi olmak zorunda.
+-- Bundan sonra her kullanıcı bir markete bağlı olmak zorunda.
 ALTER TABLE users
     ALTER COLUMN market_id SET NOT NULL;
 
 
-CREATE INDEX IF NOT EXISTS users_market_id_idx
-    ON users (market_id);
+CREATE INDEX IF NOT EXISTS
+    users_market_id_idx
+ON users (
+    market_id
+);
 
 
-CREATE INDEX IF NOT EXISTS users_market_active_idx
-    ON users (
-        market_id,
-        is_active
-    );
+CREATE INDEX IF NOT EXISTS
+    users_market_active_idx
+ON users (
+    market_id,
+    is_active
+);
 
 
--- Kullanıcı adı sistem genelinde benzersiz kalmaya devam eder.
--- 001 migration içindeki:
+-- Kullanıcı adı global olarak benzersiz kalır.
+-- 001_initial_schema.sql içindeki:
 --
 -- users_username_unique_lower_idx
 --
--- aynen korunur.
+-- değiştirilmez.
+
+
+-- =========================================================
+-- PRODUCTS
+-- Her marketin ayrı ürün listesini tutar.
+--
+-- Aynı barkod:
+-- - Uğur Market'te 50 TL
+-- - Şahin Market'te 58 TL
+--
+-- olabilir.
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS products (
+    -- Desktop uygulamadaki ürün UUID'siyle aynı olabilir.
+    id UUID PRIMARY KEY,
+
+    market_id UUID NOT NULL,
+
+    barcode VARCHAR(100) NOT NULL,
+
+    name VARCHAR(255) NOT NULL,
+
+    -- Tutarlar kuruş cinsinden saklanır.
+    -- Örnek:
+    -- 50,00 TL = 5000 kuruş
+    sale_price_kurus BIGINT NOT NULL,
+
+    purchase_price_kurus BIGINT NOT NULL DEFAULT 0,
+
+    unit VARCHAR(30) NOT NULL DEFAULT 'ADET',
+
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT products_market_fk
+        FOREIGN KEY (market_id)
+        REFERENCES markets(id)
+        ON DELETE RESTRICT,
+
+    CONSTRAINT products_barcode_not_empty
+        CHECK (
+            LENGTH(TRIM(barcode)) > 0
+        ),
+
+    CONSTRAINT products_name_not_empty
+        CHECK (
+            LENGTH(TRIM(name)) > 0
+        ),
+
+    CONSTRAINT products_sale_price_check
+        CHECK (
+            sale_price_kurus >= 0
+        ),
+
+    CONSTRAINT products_purchase_price_check
+        CHECK (
+            purchase_price_kurus >= 0
+        ),
+
+    CONSTRAINT products_unit_not_empty
+        CHECK (
+            LENGTH(TRIM(unit)) > 0
+        )
+);
+
+
+-- Aynı barkod aynı markette yalnızca bir kez bulunabilir.
+-- Ancak farklı marketlerde aynı barkod bulunabilir.
+CREATE UNIQUE INDEX IF NOT EXISTS
+    products_market_barcode_unique_idx
+ON products (
+    market_id,
+    barcode
+);
+
+
+CREATE INDEX IF NOT EXISTS
+    products_market_id_idx
+ON products (
+    market_id
+);
+
+
+CREATE INDEX IF NOT EXISTS
+    products_market_active_idx
+ON products (
+    market_id,
+    is_active
+);
+
+
+CREATE INDEX IF NOT EXISTS
+    products_market_name_idx
+ON products (
+    market_id,
+    name
+);
+
+
+CREATE INDEX IF NOT EXISTS
+    products_barcode_idx
+ON products (
+    barcode
+);
 
 
 -- =========================================================
 -- SYNC EVENTS TABLOSUNA MARKET BAĞLANTISI
--- Ürün ve satış olaylarının hangi markete ait olduğunu tutar.
+-- Ürün ve satış eventlerinin hangi markete ait olduğunu tutar.
 -- =========================================================
 
 ALTER TABLE sync_events
@@ -149,7 +270,9 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
-        WHERE conname = 'sync_events_market_fk'
+        WHERE
+            conname = 'sync_events_market_fk'
+            AND conrelid = 'sync_events'::REGCLASS
     ) THEN
         ALTER TABLE sync_events
             ADD CONSTRAINT sync_events_market_fk
@@ -161,48 +284,67 @@ END;
 $$;
 
 
--- Tüm eski kayıtlar kullanıcılarından market aldığı için
--- alan artık zorunlu yapılabilir.
+-- Eski kayıtlar kullanıcının marketiyle doldurulduğu için
+-- market_id zorunlu yapılabilir.
 ALTER TABLE sync_events
     ALTER COLUMN market_id SET NOT NULL;
 
 
-CREATE INDEX IF NOT EXISTS sync_events_market_id_idx
-    ON sync_events (market_id);
+CREATE INDEX IF NOT EXISTS
+    sync_events_market_id_idx
+ON sync_events (
+    market_id
+);
 
 
-CREATE INDEX IF NOT EXISTS sync_events_market_status_idx
-    ON sync_events (
-        market_id,
-        status
-    );
+CREATE INDEX IF NOT EXISTS
+    sync_events_market_status_idx
+ON sync_events (
+    market_id,
+    status
+);
 
 
-CREATE INDEX IF NOT EXISTS sync_events_market_type_idx
-    ON sync_events (
-        market_id,
-        event_type
-    );
+CREATE INDEX IF NOT EXISTS
+    sync_events_market_type_idx
+ON sync_events (
+    market_id,
+    event_type
+);
 
 
-CREATE INDEX IF NOT EXISTS sync_events_market_received_at_idx
-    ON sync_events (
-        market_id,
-        received_at
-    );
+CREATE INDEX IF NOT EXISTS
+    sync_events_market_received_at_idx
+ON sync_events (
+    market_id,
+    received_at
+);
 
 
 -- =========================================================
--- MARKETS UPDATED_AT TRIGGER
--- 001 migration içindeki set_updated_at fonksiyonunu kullanır.
+-- UPDATED_AT TRIGGERLARI
+-- 001_initial_schema.sql içindeki set_updated_at()
+-- fonksiyonunu kullanır.
 -- =========================================================
 
-DROP TRIGGER IF EXISTS markets_set_updated_at
-    ON markets;
+DROP TRIGGER IF EXISTS
+    markets_set_updated_at
+ON markets;
 
 
 CREATE TRIGGER markets_set_updated_at
 BEFORE UPDATE ON markets
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+
+DROP TRIGGER IF EXISTS
+    products_set_updated_at
+ON products;
+
+
+CREATE TRIGGER products_set_updated_at
+BEFORE UPDATE ON products
 FOR EACH ROW
 EXECUTE FUNCTION set_updated_at();
 

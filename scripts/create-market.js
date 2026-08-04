@@ -1,74 +1,56 @@
-const readline = require("readline");
+const readline = require(
+  "node:readline/promises"
+);
 
 const {
-  pool,
-} = require("../src/db/connection");
+  stdin,
+  stdout,
+} = require(
+  "node:process"
+);
 
-
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout,
-});
-
-
-/**
- * Terminalden kullanıcı girdisi alır.
- */
-function askQuestion(question) {
-  return new Promise((resolve) => {
-    rl.question(
-      question,
-      (answer) => {
-        resolve(answer.trim());
-      }
-    );
-  });
-}
+const {
+  query,
+  closeDatabaseConnection,
+} = require(
+  "../src/db/connection"
+);
 
 
 /**
  * Market adını kontrol eder.
  */
-function validateMarketName(name) {
-  if (typeof name !== "string") {
-    throw new Error(
-      "Market adı metin formatında olmalıdır."
-    );
-  }
+function normalizeMarketName(value) {
+  const name = String(
+    value || ""
+  ).trim();
 
-  const normalizedName = name.trim();
-
-  if (normalizedName.length < 2) {
+  if (name.length < 2) {
     throw new Error(
       "Market adı en az 2 karakter olmalıdır."
     );
   }
 
-  if (normalizedName.length > 255) {
+  if (name.length > 255) {
     throw new Error(
       "Market adı en fazla 255 karakter olabilir."
     );
   }
 
-  return normalizedName;
+  return name;
 }
 
 
 /**
- * Market kodunu temizler ve kontrol eder.
+ * Market kodunu standart formata çevirir.
  *
  * Örnek:
- * uğur market
- * UGUR_MARKET
+ * Uğur Market → UGUR_MARKET
  */
-function normalizeMarketCode(code) {
-  if (typeof code !== "string") {
-    throw new Error(
-      "Market kodu metin formatında olmalıdır."
-    );
-  }
-
-  const normalizedCode = code
+function normalizeMarketCode(value) {
+  const code = String(
+    value || ""
+  )
     .trim()
     .toLocaleUpperCase("tr-TR")
     .replaceAll("İ", "I")
@@ -80,210 +62,163 @@ function normalizeMarketCode(code) {
     .replace(/[^A-Z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
 
-  if (normalizedCode.length < 2) {
+  if (code.length < 2) {
     throw new Error(
       "Market kodu en az 2 karakter olmalıdır."
     );
   }
 
-  if (normalizedCode.length > 50) {
+  if (code.length > 50) {
     throw new Error(
       "Market kodu en fazla 50 karakter olabilir."
     );
   }
 
-  return normalizedCode;
+  return code;
 }
 
 
 /**
- * Market kodunun daha önce kullanılıp kullanılmadığını kontrol eder.
+ * Yeni market oluşturur.
  */
-async function findMarketByCode(
-  client,
-  marketCode
-) {
-  const result = await client.query(
-    `
-      SELECT
-        id,
-        name,
-        code,
-        is_active
-      FROM markets
-      WHERE LOWER(code) = LOWER($1)
-      LIMIT 1
-    `,
-    [marketCode]
-  );
-
-  return result.rows[0] || null;
-}
-
-
-/**
- * Yeni market kaydı oluşturur.
- */
-async function createMarket(
-  client,
-  {
-    name,
-    code,
-  }
-) {
-  const result = await client.query(
-    `
-      INSERT INTO markets (
-        name,
-        code,
-        is_active
-      )
-      VALUES (
-        $1,
-        $2,
-        TRUE
-      )
-      RETURNING
-        id,
-        name,
-        code,
-        is_active,
-        created_at
-    `,
-    [
-      name,
-      code,
-    ]
-  );
-
-  return result.rows[0];
-}
-
-
-/**
- * Script başlangıç fonksiyonu.
- */
-async function main() {
-  let client;
+async function createMarket() {
+  const terminal =
+    readline.createInterface({
+      input: stdin,
+      output: stdout,
+    });
 
   try {
-    console.log("");
-    console.log("================================");
-    console.log("       Yeni Market Oluştur");
-    console.log("================================");
-    console.log("");
-
-    const marketNameInput = await askQuestion(
-      "Market adı: "
+    console.log(
+      "\nYeni market oluşturma\n"
     );
 
-    const marketName = validateMarketName(
-      marketNameInput
-    );
+    const nameInput =
+      await terminal.question(
+        "Market adı: "
+      );
 
-    const suggestedCode = normalizeMarketCode(
-      marketName
-    );
+    const name =
+      normalizeMarketName(
+        nameInput
+      );
 
-    const marketCodeInput = await askQuestion(
-      `Market kodu [${suggestedCode}]: `
-    );
+    const suggestedCode =
+      normalizeMarketCode(
+        name
+      );
 
-    const marketCode = normalizeMarketCode(
-      marketCodeInput || suggestedCode
-    );
+    const codeInput =
+      await terminal.question(
+        `Market kodu [${suggestedCode}]: `
+      );
 
-    console.log("");
-    console.log("Girilen bilgiler:");
-    console.log(`Market adı : ${marketName}`);
-    console.log(`Market kodu: ${marketCode}`);
-    console.log("");
+    const code =
+      normalizeMarketCode(
+        codeInput || suggestedCode
+      );
 
-    const confirmation = await askQuestion(
-      "Market oluşturulsun mu? (E/H): "
-    );
+    const existingResult =
+      await query(
+        `
+          SELECT
+            id,
+            name
+          FROM markets
+          WHERE LOWER(code) = LOWER($1)
+          LIMIT 1
+        `,
+        [
+          code,
+        ]
+      );
 
     if (
-      !["E", "EVET", "Y", "YES"].includes(
-        confirmation.toLocaleUpperCase("tr-TR")
-      )
+      existingResult.rowCount > 0
     ) {
-      console.log("");
-      console.log("İşlem iptal edildi.");
-      return;
-    }
-
-    client = await pool.connect();
-
-    await client.query("BEGIN");
-
-    const existingMarket = await findMarketByCode(
-      client,
-      marketCode
-    );
-
-    if (existingMarket) {
       throw new Error(
-        `"${marketCode}" koduyla kayıtlı bir market zaten var: ${existingMarket.name}`
+        `"${code}" koduyla kayıtlı bir market zaten var.`
       );
     }
 
-    const market = await createMarket(
-      client,
-      {
-        name: marketName,
-        code: marketCode,
-      }
+    const result =
+      await query(
+        `
+          INSERT INTO markets (
+            name,
+            code,
+            is_active,
+            created_at,
+            updated_at
+          )
+          VALUES (
+            $1,
+            $2,
+            TRUE,
+            NOW(),
+            NOW()
+          )
+          RETURNING
+            id,
+            name,
+            code,
+            is_active,
+            created_at
+        `,
+        [
+          name,
+          code,
+        ]
+      );
+
+    const market =
+      result.rows[0];
+
+    console.log(
+      "\nMarket başarıyla oluşturuldu:"
     );
 
-    await client.query("COMMIT");
+    console.log({
+      id: market.id,
+      name: market.name,
+      code: market.code,
+      isActive: market.is_active,
+      createdAt: market.created_at,
+    });
 
-    console.log("");
-    console.log("✅ Market başarıyla oluşturuldu.");
-    console.log("");
-    console.log(`ID         : ${market.id}`);
-    console.log(`Market adı : ${market.name}`);
-    console.log(`Market kodu: ${market.code}`);
-    console.log(
-      `Durum      : ${
-        market.is_active
-          ? "AKTİF"
-          : "PASİF"
-      }`
-    );
-    console.log(`Oluşturulma: ${market.created_at}`);
-    console.log("");
-    console.log(
-      "Şimdi npm run create-user komutuyla bu markete kullanıcı ekleyebilirsiniz."
-    );
+  } finally {
+    terminal.close();
+  }
+}
+
+
+/**
+ * Script başlangıcı.
+ */
+async function main() {
+  try {
+    await createMarket();
 
   } catch (error) {
-    if (client) {
-      try {
-        await client.query("ROLLBACK");
-      } catch {
-        // Rollback hatası ana hatayı ezmesin.
-      }
-    }
-
-    console.error("");
     console.error(
-      "❌ Market oluşturulamadı:"
-    );
-    console.error(
-      error.message || error
+      "\nMarket oluşturulamadı:",
+      error.message
     );
 
     process.exitCode = 1;
 
   } finally {
-    rl.close();
+    try {
+      await closeDatabaseConnection();
 
-    if (client) {
-      client.release();
+    } catch (error) {
+      console.error(
+        "PostgreSQL bağlantısı kapatılamadı:",
+        error.message
+      );
+
+      process.exitCode = 1;
     }
-
-    await pool.end();
   }
 }
 
